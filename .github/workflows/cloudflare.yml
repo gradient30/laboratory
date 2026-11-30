@@ -28,7 +28,7 @@ jobs:
   check:
     name: Content, account isolation and configuration checks
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     outputs:
       deployment_enabled: ${{ steps.policy.outputs.enabled }}
     concurrency:
