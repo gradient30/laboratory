@@ -25,7 +25,9 @@ let storageWorks=true;
 const isRecord=(value)=>!!value&&typeof value==='object'&&!Array.isArray(value);
 const freshState=()=>({startDate:localDate(),day:1,age:'4-6',records:{},steps:{},viewedSteps:{},completed:{},legacyRecords:{},protocolProgress:{},recordSchemaVersion:3});
 let state=freshState();
-let progressClient=null,progressReadOnly=false,loadingRecord=false,recordLoadEpoch=0,dayNavigationEpoch=0,dayNavigationPending=false,loadedRecordKey=null;
+let progressClient=null,progressReadOnly=false,loadingRecord=false,recordLoadEpoch=0,dayNavigationEpoch=0,dayNavigationPending=false,loadedRecordKey=null,unavailableRecordKey=null,temporaryStep=0;
+// Only a transient, selected-record read failure after an authorized detail can take this path.
+const recordTemporarilyUnavailable=()=>unavailableRecordKey!==null&&unavailableRecordKey===progressKey();
 const progressKey=()=>recordKey()+':v'+(current()?.activeAgeProtocol?.version||experiments[state.day-1]?.protocolVersions?.[state.age]||0);
 const recommendation=()=>Math.min(totalDays,Math.max(1,dateOrdinal(localDate())-dateOrdinal(state.startDate)+1));
 let session=null,authConfig=null,children=[],activeChild=null,revision=0,access=null,contextEpoch=0,loadingChild=false,loadedChildId=null;
@@ -78,6 +80,7 @@ function activeProtocolProgress(create=false){
  return state.protocolProgress[key]||null;
 }
 function currentProgress(kind){
+ if(kind==='steps'&&recordTemporarilyUnavailable())return temporaryStep;
  if(current()?.activeAgeProtocol){const p=activeProtocolProgress();return p?.[kind==='steps'?'step':kind]??(kind==='completed'?false:0);}
  return state[kind]?.[recordKey()];
 }
@@ -185,7 +188,7 @@ function bindPaperResources(){
 }
 
 function renderExperiment(){
- const e=current();if(!e||!e.ageGuides){if(e?.locked)renderLockedActivity(e);else renderDetailUnavailable(e);return}if(e.locked){renderLockedActivity(e);return}if(loadingRecord||loadedRecordKey!==progressKey()){renderProgressLoading();return}restorePreparation();const g=guide(),a=ages[state.age],done=!!currentProgress('completed'),paperNote=paperOnlyRecordNote(e.id);
+ const e=current();if(!e||!e.ageGuides){if(e?.locked)renderLockedActivity(e);else renderDetailUnavailable(e);return}if(e.locked){renderLockedActivity(e);return}if(loadingRecord||(loadedRecordKey!==progressKey()&&!recordTemporarilyUnavailable())){renderProgressLoading();return}restorePreparation();const g=guide(),a=ages[state.age],done=!!currentProgress('completed'),paperNote=paperOnlyRecordNote(e.id);
  $('#day-number').textContent=`第 ${monthForDay(e.id)} 月 · DAY ${e.day} / ${totalDays}`;
  $('#today-btn').textContent=`今日推荐 · DAY ${String(recommendation()).padStart(2,'0')}`;
  $('#day-prev').disabled=state.day===1;$('#day-next').disabled=state.day===totalDays;
@@ -531,7 +534,7 @@ function renderDay250PrintExercise(step,age){
     txt(left+d*i,bottom+21,v,16)+txt(left-18,bottom-d*i+6,v,16);
   }).join('');
   const ax=translated?left+w/2:left,ay=translated?y+w/2:bottom;
-  return `<g stroke="#9eb7af" stroke-width="1.5" fill="none">${ticks.replaceAll('<text ','<text stroke="none" ')}</g>
+  return `<g stroke="#768e86" stroke-width="2" fill="none">${ticks.replaceAll('<text ','<text stroke="none" ')}</g>
    <path d="M${left} ${ay}H${end+18}m-8 -5 8 5-8 5 M${ax} ${bottom}V${y-17}m-5 8 5-8 5 8" fill="none" stroke="${teal}" stroke-width="3"/>`+
    txt(end+31,ay+6,translated?'u':'x',18)+txt(ax+16,y-15,translated?'v':'y',18)+txt(ax+13,ay-9,'O',15);
  }
@@ -709,7 +712,13 @@ function renderVisualPrintSheet(e,g,age,draw){
   '10-12':'同一观察时窗，小圆和较大圆各搅5或20圈，外观有何差别？水杯参照提示什么？',
   '13-16':'同一时窗，搅10圈的B和C看起来一样吗？缺测或无差别也照实记。',
  }[band]);
- const discovery=paperOnlyRecordNote(e.id)?.cue||shortDiscovery||((currentCompact||prompt.length<=54)?prompt:'画下或写下你真的看到的变化。');
+ const coordinateDiscovery=shortSetup&&e.id===250&&({
+  '4-6':'比一比，星和叉在同一个点吗？',
+  '7-9':'同伴照你的规则，能画到同一个点吗？',
+  '10-12':'哪组数交换顺序后，点还在原处？',
+  '13-16':'坐标系不明时，要问什么才能判断是不是同一个点？',
+ }[band]);
+ const discovery=paperOnlyRecordNote(e.id)?.cue||shortDiscovery||coordinateDiscovery||((currentCompact||prompt.length<=54)?prompt:'画下或写下你真的看到的变化。');
  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${h(e.title)} · A4 看图卡</title><style>
  @page{size:A4 portrait;margin:8mm}
  *{box-sizing:border-box}body{margin:0;background:#eef3f1;color:#193831;font-family:"Noto Sans CJK SC","Microsoft YaHei",system-ui,sans-serif}
@@ -856,7 +865,7 @@ function renderStep(){
  $('#preview-main').hidden=gate!=='locked';
  updateReadingProgress();queueDisplayedStep();
 }
-function setStep(i){if(gate==='locked'||current()?.locked||!current()?.ageGuides||!Number.isInteger(i)||i<0||i>3)return;setCurrentProgress('steps',i);save();renderStep();$('#step-stage').focus({preventScroll:true})}
+function setStep(i){if(gate==='locked'||current()?.locked||!current()?.ageGuides||!Number.isInteger(i)||i<0||i>3)return;if(recordTemporarilyUnavailable())temporaryStep=i;else{setCurrentProgress('steps',i);save();}renderStep();$('#step-stage').focus({preventScroll:true})}
 function migrateLegacyRecords(){
  if(state.recordSchemaVersion===3)return;
  for(const [key,labels] of Object.entries(legacyRecordSchemas)){
@@ -911,6 +920,12 @@ function bindProgressHistory(){
  });
 }
 function renderRecord(){
+ if(recordTemporarilyUnavailable()){
+  $('#record-area').innerHTML='<p role="status">记录暂时不可用。仍可查看步骤和打印；此时不会保存观察或完成状态。</p><button id="retry-record" class="button outline">重新读取记录</button>';
+  $('#complete-day').disabled=true;
+  $('#retry-record').addEventListener('click',()=>refreshCurriculum().catch(error=>toast(error.message)));
+  return;
+ }
  const key=recordKey();
  if(paperOnlyRecordNote(current().id)){
   // Keep existing stored content reachable through the authenticated read-only history,
@@ -991,9 +1006,9 @@ function applyProgressSummaries(items){
 }
 function loadSelectedProgress(epoch=contextEpoch){const pending=loadSelectedProgressRequest(epoch);detailPromise=pending;return pending}
 async function loadSelectedProgressRequest(epoch=contextEpoch){
- const client=progressClient,childId=activeChild?.id,key=progressKey(),serial=++recordLoadEpoch;loadingRecord=true;loadedRecordKey=null;renderProgressLoading();
+ const client=progressClient,childId=activeChild?.id,key=progressKey(),serial=++recordLoadEpoch;loadingRecord=true;loadedRecordKey=null;unavailableRecordKey=null;temporaryStep=0;renderProgressLoading();
  try{const result=await client.getRecord(key,{fresh:true});if(epoch!==contextEpoch||client!==progressClient||childId!==activeChild?.id||serial!==recordLoadEpoch||key!==progressKey())return false;applyProgressRecord(result);loadedRecordKey=key;loadingRecord=false;return true}
- catch(error){if(epoch===contextEpoch&&client===progressClient&&serial===recordLoadEpoch){loadingRecord=false;childLoadError=error.message;$('#experiment').innerHTML=`<div class="service-error"><h3>这一项的记录没有载入</h3><p>${escapeHTML(error.message)}</p><button id="retry-record" class="button primary">重新读取记录</button></div>`;$('#retry-record')?.addEventListener('click',async()=>{if(await loadSelectedProgress(epoch))renderExperiment()});updateCloudStatus()}return false}
+ catch(error){if(epoch===contextEpoch&&client===progressClient&&childId===activeChild?.id&&serial===recordLoadEpoch&&key===progressKey()){loadingRecord=false;if(current()?.ageGuides&&!current().locked&&selectedDetail?.childId===childId&&selectedDetail?.day===state.day&&selectedDetail?.revision===curriculumRevision&&(error.code==='network'||(error.status>=500&&error.status<=599))){unavailableRecordKey=key;return false;}childLoadError=error.message;$('#experiment').innerHTML=`<div class="service-error"><h3>这一项的记录没有载入</h3><p>${escapeHTML(error.message)}</p><button id="retry-record" class="button primary">重新读取记录</button></div>`;$('#retry-record')?.addEventListener('click',async()=>{if(await loadSelectedProgress(epoch))renderExperiment()});updateCloudStatus()}return false}
 }
 function chooseDay(id,{preserveHistory=false}={}){
  if(!appLoaded||loadedChildId!==activeChild?.id||loadingChild||!Number.isInteger(id)||id<1||id>totalDays)return false;
@@ -1098,7 +1113,7 @@ async function api(path,{method='GET',body,signal,headers:extraHeaders={}}={}){
 }
 function setMessage(id,message,error=false){const node=$('#'+id);if(!node)return;node.textContent=message;node.classList.toggle('error',error)}
 async function action(button,work,messageId){if(button?.disabled)return;const text=button?.textContent;if(button){button.disabled=true;button.setAttribute('aria-busy','true')}try{return await (button?.matches('#save-child,[data-archive-child],[data-restore-child],#import-legacy')?exclusiveFamilyMutation(work):work())}catch(error){if(messageId)setMessage(messageId,error.message,true);else toast(error.message);return null}finally{if(button?.isConnected){button.disabled=false;button.removeAttribute('aria-busy');if(text)button.textContent=text}}}
-function cloudStatusText(){if(!activeChild)return '探索进度';if(progressReadOnly)return '只读维护 · 可查看与导出，暂不保存修改。';if(loadingChild)return '正在读取孩子的记录…';if(loadedChildId!==activeChild.id)return '进度尚未载入，当前不可编辑。';if(loadingRecord)return '正在读取这一项的记录…';if(loadedRecordKey!==progressKey()&&!current()?.locked)return '这一项记录尚未载入，当前不可编辑。';if(saveConflict)return '发现另一设备的新记录：尚未覆盖，请先处理冲突。';if(saveError)return '尚未保存：'+saveError;if(saving)return '正在保存…';if(dirty)return '有修改待保存，请勿关闭页面。';if(curriculumError)return '记录已保存；活动列表更新失败，请重新读取。';return '已保存 · '+activeChild.nickname}
+function cloudStatusText(){if(!activeChild)return '探索进度';if(progressReadOnly)return '只读维护 · 可查看与导出，暂不保存修改。';if(loadingChild)return '正在读取孩子的记录…';if(loadedChildId!==activeChild.id)return '进度尚未载入，当前不可编辑。';if(loadingRecord)return '正在读取这一项的记录…';if(recordTemporarilyUnavailable())return '记录暂时不可用 · 可查看活动和打印。';if(loadedRecordKey!==progressKey()&&!current()?.locked)return '这一项记录尚未载入，当前不可编辑。';if(saveConflict)return '发现另一设备的新记录：尚未覆盖，请先处理冲突。';if(saveError)return '尚未保存：'+saveError;if(saving)return '正在保存…';if(dirty)return '有修改待保存，请勿关闭页面。';if(curriculumError)return '记录已保存；活动列表更新失败，请重新读取。';return '已保存 · '+activeChild.nickname}
 function updateCloudStatus(){for(const id of ['cloud-status','save-status'])if($('#'+id))$('#'+id).dataset.saveState=saveError||saveConflict||curriculumError?'error':dirty||saving?'pending':'saved';const text=cloudStatusText();$('#cloud-status').textContent=text;$('#cloud-status').classList.toggle('cloud-error',!!saveError||saveConflict||!!curriculumError);$('#retry-save').hidden=!saveError&&!saveConflict&&!curriculumError;$('#retry-save').textContent=saveConflict?'处理冲突':curriculumError&&!dirty?'重新读取':'重试保存';if($('#save-status'))$('#save-status').textContent=text;updateDotsStatus()}
 function selectedProgressSnapshot(){const saved=progressClient?.peek(progressKey()),record=!progressKey().endsWith(':v0')?(state.protocolProgress[progressKey()]||{records:{},step:0,viewedSteps:0,completed:false}):{records:state.records[recordKey()]||{},step:state.steps[recordKey()]||0,viewedSteps:state.viewedSteps[recordKey()]||0,completed:state.completed[recordKey()]===true};return JSON.parse(JSON.stringify({...record,...(saved?.record.legacyRecord?{legacyRecord:saved.record.legacyRecord}:{})}))}
 async function flushSave(){
@@ -1120,7 +1135,7 @@ function clearPrivateState({preservePreparation=false}={}){catalogEpoch++;curric
 function recoveryDraftRecords(){const pending=progressClient?.pending()||[],keys=new Set([...pending.map(p=>p.key),...(loadedRecordKey?[loadedRecordKey]:[])]);return [...keys].map(key=>{const cached=progressClient?.peek(key),[day,age,version]=key.split(':'),base=day+':'+age,record=version==='v0'?{records:state.records[base]||{},step:state.steps[base]||0,viewedSteps:state.viewedSteps[base]||0,completed:state.completed[base]===true,...(state.legacyRecords[base]?{legacyRecord:state.legacyRecords[base]}:{})}:state.protocolProgress[key]||pending.find(p=>p.key===key)?.body.record;return {key,record:JSON.parse(JSON.stringify(record||{})),schema:cached?.schema,etag:cached?.etag}})}
 function expireSession(){if(dirty&&session&&activeChild)recoverySnapshot={userId:session.user.id,child:{id:activeChild.id,nickname:activeChild.nickname,ageBand:activeChild.ageBand},state:JSON.parse(JSON.stringify(state)),recordDrafts:recoveryDraftRecords(),exportedAt:new Date().toISOString()};clearPrivateState();renderAuth(recoverySnapshot?'请重新登录。尚未保存的记录暂留在此页面，关闭会丢失；登录原账号后可导出。':'登录已失效，请重新验证邮箱。');syncView()}
 function invalidateDetail({preserveHistory=false}={}){
- detailEpoch++;recordLoadEpoch++;loadingRecord=false;selectedDetail=null;detailLoading=false;detailError='';gate='locked';checks=[false,false,false];stepViewObserver?.disconnect();
+ detailEpoch++;recordLoadEpoch++;loadingRecord=false;unavailableRecordKey=null;temporaryStep=0;selectedDetail=null;detailLoading=false;detailError='';gate='locked';checks=[false,false,false];stepViewObserver?.disconnect();
  if(viewFrame!==null){cancelAnimationFrame(viewFrame);viewFrame=null;}
  for(const id of ['safety-dialog','diagram-dialog']){const dialog=$('#'+id);if(dialog?.open)dialog.close();}
  for(const id of ['experiment','safety-dialog-content','enlarged-diagram'])$('#'+id)?.replaceChildren();
@@ -1149,7 +1164,7 @@ async function loadSelectedDayRequest(epoch=contextEpoch,{preserveHistory=false}
   if(!isCurrent())return false;
   if(result.childId!==childId||result.curriculumRevision!==revision||result.accessVersion!==accessVersion||result.experiment?.id!==day||!result.experiment?.ageGuides)throw new APIError('课程版本已变化，请重新读取活动与权限。',409,'CURRICULUM_CHANGED');
   selectedDetail={childId,day,revision,experiment:result.experiment};detailLoading=false;detailError='';
-  if(loadedRecordKey!==progressKey()&&!await loadSelectedProgress(epoch))return false;if(!isCurrent())return false;renderExperiment();updateCloudStatus();return true;
+  if(loadedRecordKey!==progressKey()&&!await loadSelectedProgress(epoch)&&!recordTemporarilyUnavailable())return false;if(!isCurrent())return false;renderExperiment();updateCloudStatus();return true;
  }catch(error){if(!isCurrent())return false;selectedDetail=null;detailLoading=false;detailError=error.message;if([403,404,409].includes(error.status))curriculumError=error.message;renderExperiment();updateCloudStatus();return false;}
 }
 function refreshCurriculum(epoch=contextEpoch,render=true){
@@ -1173,7 +1188,7 @@ async function refreshCurriculumRequest(epoch=contextEpoch,render=true){
 async function selectChild(id,{skipSave=false}={}){
  if(!skipSave&&!await ensureSaved()){renderFamilyBar();return false}const child=children.find(c=>c.id===id&&!c.archivedAt);if(!child)return false;
  const epoch=++contextEpoch;catalogEpoch++;curriculumRevision=null;curriculumAccessVersion=null;invalidateDetail();recordLoadEpoch++;dayNavigationEpoch++;dayNavigationPending=false;progressClient=null;progressReadOnly=false;loadingRecord=false;loadedRecordKey=null;loadingChild=true;childLoadError='';curriculumError='';environmentSnapshot=null;clearTimeout(saveTimer);dirty=false;saving=null;saveError='';saveConflict=false;activeChild=child;loadedChildId=null;state=freshState();state.age=child.ageBand;revision=0;access=null;appLoaded=false;$('#age-context').replaceChildren();$('#journey-content').replaceChildren();$('#map-grid').replaceChildren();$('#safety-dialog-content').replaceChildren();$('#enlarged-diagram').replaceChildren();$('#dots-content').replaceChildren();gate='locked';checks=[false,false,false];activePanel='materials-panel';experiments=[];$('#experiment').innerHTML='<div class="account-loading" role="status">正在读取这个孩子的探索进度…</div>';for(const d of $$('dialog[open]'))d.close();clearStaleDialogState();syncDialogUI();renderFamilyBar();renderDots();
- try{const owner=session,client=createProgressClient({api,childId:id,isCurrent:()=>epoch===contextEpoch&&owner===session&&id===activeChild?.id});progressClient=client;const result=await client.load();if(epoch!==contextEpoch)return false;progressReadOnly=result.readOnly===true;state=normalizeState(result.navigation,child);applyProgressSummaries(result.items);revision=result.navigationRevision;access=result.access;mapMonth=String(monthForDay(state.day));journeyMonth=monthForDay(state.day);await refreshCurriculum(epoch,false);if(epoch!==contextEpoch)return false;if(!current()?.locked&&loadedRecordKey!==progressKey())throw new Error(childLoadError||'当前记录读取失败。');if(epoch!==contextEpoch)return false;appLoaded=true;loadedChildId=id;loadingChild=false;renderAge();renderExperiment();renderJourney();renderFamilyBar();syncView();return true}catch(error){if(epoch===contextEpoch){loadingChild=false;childLoadError=error.message;renderDots();$('#experiment').innerHTML='<div class="service-error"><h3>进度暂时没有载入</h3><p>'+escapeHTML(error.message)+'</p><button id="retry-child" class="button primary">重新读取</button></div>';$('#retry-child')?.addEventListener('click',()=>selectChild(id,{skipSave:true}));updateCloudStatus()}return false}
+ try{const owner=session,client=createProgressClient({api,childId:id,isCurrent:()=>epoch===contextEpoch&&owner===session&&id===activeChild?.id});progressClient=client;const result=await client.load();if(epoch!==contextEpoch)return false;progressReadOnly=result.readOnly===true;state=normalizeState(result.navigation,child);applyProgressSummaries(result.items);revision=result.navigationRevision;access=result.access;mapMonth=String(monthForDay(state.day));journeyMonth=monthForDay(state.day);await refreshCurriculum(epoch,false);if(epoch!==contextEpoch)return false;if(!current()?.locked&&loadedRecordKey!==progressKey()&&!recordTemporarilyUnavailable())throw new Error(childLoadError||'当前记录读取失败。');if(epoch!==contextEpoch)return false;appLoaded=true;loadedChildId=id;loadingChild=false;renderAge();renderExperiment();renderJourney();renderFamilyBar();syncView();return true}catch(error){if(epoch===contextEpoch){loadingChild=false;childLoadError=error.message;renderDots();$('#experiment').innerHTML='<div class="service-error"><h3>进度暂时没有载入</h3><p>'+escapeHTML(error.message)+'</p><button id="retry-child" class="button primary">重新读取</button></div>';$('#retry-child')?.addEventListener('click',()=>selectChild(id,{skipSave:true}));updateCloudStatus()}return false}
 }
 function renderFamilyBar(){const active=children.filter(c=>!c.archivedAt);$('#child-switch').innerHTML=active.map(c=>`<option value="${escapeHTML(c.id)}" ${c.id===activeChild?.id?'selected':''}>${escapeHTML(c.nickname)} · ${escapeHTML(c.ageBand)}岁</option>`).join('');$('#admin-nav').hidden=session?.user?.role!=='admin';updateCloudStatus()}
 function renderLockedActivity(e){if(!e)return;gate='locked';checks=[false,false,false];stepViewObserver?.disconnect();for(const id of ['safety-dialog','diagram-dialog']){const dialog=$('#'+id);if(dialog.open)dialog.close()}$('#enlarged-diagram').replaceChildren();$('#enlarged-instruction').textContent='';if(['safety-dialog','diagram-dialog'].includes(history.state?.littleLabDialog))clearStaleDialogState();syncDialogUI();$('#day-number').textContent=`第 ${monthForDay(e.id)} 月 · DAY ${String(e.id).padStart(2,'0')} / 365`;$('#today-btn').textContent=`今日推荐 · DAY ${String(recommendation()).padStart(2,'0')}`;$('#day-prev').disabled=e.id===1;$('#day-next').disabled=e.id===365;$('#safety-dialog-content').replaceChildren();$('#experiment').innerHTML=`<section class="locked-activity" aria-label="尚未解锁的活动"><span class="lock-symbol" aria-hidden="true">🔒</span><div class="activity-labels">${badge(e)}<span class="lock-label">第 ${e.id} 关 · 尚未解锁</span></div><h3>${escapeHTML(e.title)}</h3><p>${access?.mode==='sequential'&&access?.unlockedThrough>0?'完成前一关后，下一关会自动开放。':'这项活动尚未开放。请先完成已开放的前一关；若账号被锁定，请联系管理员。'}</p><p class="muted-note">活动开放后，动手前仍需家长确认安全。</p><button id="find-unlocked" class="button outline">查看可用关卡</button><button id="refresh-access" class="text-button">刷新关卡权限</button><p id="access-message" role="status"></p></section>`;$('#refresh-access').addEventListener('click',()=>action($('#refresh-access'),async()=>{const epoch=contextEpoch;if(!await ensureSaved()||epoch!==contextEpoch)return;await refreshCurriculum(epoch);if(epoch===contextEpoch)toast('关卡权限已刷新')},'access-message'));$('#find-unlocked').addEventListener('click',()=>{const available=experiments.find(x=>!x.locked&&!isDone(x.id))||experiments.find(x=>!x.locked);if(available)chooseDay(available.id);else{renderMap();openDialog('day-map')}})}

@@ -307,16 +307,27 @@ test('Day 172 A4 preparation preserves the per-age cup counts, dry cleanup reser
 });
 
 test('Day 250 child handout preserves assigned inputs and blank plots, while full diagrams keep their worked examples',()=>{
+ const prompts={
+  '4-6':'比一比，星和叉在同一个点吗？',
+  '7-9':'同伴照你的规则，能画到同一个点吗？',
+  '10-12':'哪组数交换顺序后，点还在原处？',
+  '13-16':'坐标系不明时，要问什么才能判断是不是同一个点？',
+ };
  for(const age of ['4-6','7-9','10-12','13-16']){
   const e=structuredClone(resolveAgeProtocol(data.experiments[249],age)),g=e.ageGuides[age],before=JSON.stringify(e);
   const html=ctx.renderVisual(e,g,age,renderActivityDiagram);
   assert.match(html,/data-review="setup" hidden/);
   assert.ok(html.includes(escape(e.safety)));
+  assert.equal(html.match(/<section class="discovery">.*?<p>(.*?)<\/p>/s)?.[1],prompts[age]);
   assert.equal(JSON.stringify(e),before);
   const panels=[...html.matchAll(/<section class="visual-step">(.*?)<\/section>/gs)].map(m=>m[1]);
   const guides=panels.filter(s=>s.includes('data-a4-coordinate-exercise'));
   assert.equal(guides.length,age==='10-12'?1:age==='13-16'?3:2);
   assert.ok(guides.every(p=>!/<circle|<polygon/.test(p)));
+  const gridPanels=guides.filter(p=>p.includes('stroke="#768e86" stroke-width="2"'));
+  assert.equal(gridPanels.length,age==='10-12'?1:2);
+  assert.ok(gridPanels.every(p=>p.includes('stroke="#21685e" stroke-width="3"')));
+  assert.ok(guides.every(p=>!p.includes('stroke="#9eb7af"')));
   if(age==='4-6'){
    assert.match(panels[1],/第一张 · 画星.*右 2 格.*上 1 格/s);
    assert.match(panels[2],/第二张 · 画叉.*右 1 格.*上 2 格/s);
@@ -336,7 +347,9 @@ test('Day 250 child handout preserves assigned inputs and blank plots, while ful
    assert.match(renderActivityDiagram(e,1,age,{sceneOnly:true}),/P在T为.*Q在T为/s);
   }
   e.materials[0]+='当前规则已更新。';
-  assert.doesNotMatch(ctx.renderVisual(e,g,age,renderActivityDiagram),/data-a4-coordinate-exercise|data-review="setup"/);
+  const stale=ctx.renderVisual(e,g,age,renderActivityDiagram);
+  assert.doesNotMatch(stale,/data-a4-coordinate-exercise|data-review="setup"/);
+  assert.ok(!stale.includes(prompts[age]));
  }
 });
 
