@@ -1,0 +1,41 @@
+import {test,expect} from '@playwright/test';
+import {resetServer,fixture,loginAPI,authFetch,cloudSaved} from './account-helpers.mjs';
+const key='1:4-6:v1',stored={records:{spoken:'QA preserved observation'},step:0,viewedSteps:0,completed:false};
+const failure=status=>({status,contentType:'application/json',body:JSON.stringify({ok:false,error:{code:'QA_FAILURE',message:'QA read failed'}})});
+test('authorized activity and A4 work through transient observation failure with zero writes',async({page})=>{
+ await resetServer(page);const {childId}=await fixture(page,{children:[{nickname:'QA',ageBand:'4-6',state:{protocolProgress:{[key]:stored}}}]});
+ await loginAPI(page,'owner@qa.test');
+ const path='**/api/children/'+childId+'/progress/records/*';
+ const writes=[];
+ page.on('request',r=>{if(r.method()!=='GET'&&r.method()!=='HEAD'&&r.url().includes('/progress/')&&!r.url().endsWith('/activate'))writes.push(r.url())});
+ await page.route(path,r=>r.request().method()==='GET'?r.fulfill(failure(503)):r.continue());
+ await page.goto('/#lab');await expect(page.locator('#print-experiment')).toBeEnabled();
+ await expect(page.locator('.materials')).toBeVisible();
+ await expect(page.locator('#cloud-status')).toContainText('可查看活动和打印');
+ const open=page.waitForEvent('popup');await page.locator('#print-experiment').click();const popup=await open;
+ await expect(popup.locator('#print-now')).toBeEnabled();await popup.emulateMedia({media:'print'});
+ const pdf=await popup.pdf({format:'A4',preferCSSPageSize:true});
+ expect((pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length).toBe(1);await popup.close();
+ await page.locator('#open-safety').click();await expect(page.locator('#begin')).toBeDisabled();await page.locator('#preview-steps').click();
+ await expect(page.locator('#step-stage svg')).toBeVisible();await page.locator('#step-next').click();
+ await expect(page.locator('#step-counter')).toContainText('2 / 4');
+ await page.locator('#tab-observations').click();await expect(page.locator('#complete-day')).toBeDisabled();
+ await expect(page.locator('[data-field]')).toHaveCount(0);await expect(page.locator('#experiment')).not.toContainText(stored.records.spoken);
+ expect(writes).toEqual([]);
+ const authPath='/api/children/'+childId+'/progress/records/'+encodeURIComponent(key);
+ expect((await (await authFetch(page,authPath)).json()).record).toEqual(stored);
+ await page.unroute(path);await page.locator('#retry-record').click();await cloudSaved(page);
+ await expect(page.locator('[data-field="spoken"]')).toHaveValue(stored.records.spoken);
+ await expect(page.locator('#complete-day')).toBeEnabled();expect(writes).toEqual([]);
+});
+test('expired session stays on sign-in rather than opening the activity or print',async({page})=>{
+ await resetServer(page);const {childId}=await fixture(page);await loginAPI(page,'owner@qa.test');
+ await page.route('**/api/children/'+childId+'/progress/records/*',r=>r.fulfill(failure(401)));
+ await page.goto('/#lab');await expect(page.locator('#email-form')).toBeVisible();
+ await expect(page.locator('#learning-view')).toBeHidden();await expect(page.locator('#print-experiment')).toHaveCount(0);
+});
+test('locked lessons still have no materials, diagram or print even during record outage',async({page})=>{
+ await resetServer(page);await fixture(page);await fixture(page,{email:'locked@qa.test',role:'parent',unlockAll:false});
+ await loginAPI(page,'locked@qa.test');await page.route('**/progress/records/*',r=>r.fulfill(failure(503)));await page.goto('/#lab');
+ await expect(page.locator('.locked-activity')).toBeVisible();await expect(page.locator('#print-experiment,.materials,#step-stage')).toHaveCount(0);
+});

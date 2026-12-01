@@ -241,6 +241,13 @@ for(const [day,age,full,frame=45,balanced=false] of [
     }else await expect(popup.locator('.step-art').nth(2)).toContainText('F1仅L');
     if(age==='13-16')await expect(list).toContainText('实测和收整完再打开虚构模型');
    }else if(full==='coordinates'){
+    const discovery={
+  '4-6':'比一比，星和叉在同一个点吗？',
+  '7-9':'同伴照你的规则，能画到同一个点吗？',
+  '10-12':'哪组数交换顺序后，点还在原处？',
+  '13-16':'坐标系不明时，要问什么才能判断是不是同一个点？',
+    };
+    await expect(popup.locator('.discovery > p')).toHaveText(discovery[age]);
     await expect(list).toHaveAttribute('data-review','setup');
     await expect(list).toContainText('连续量程≥10厘米、分度1毫米');
     const protocol=resolveAgeProtocol(inventorySource.experiments.find(e=>e.id===day),age);
